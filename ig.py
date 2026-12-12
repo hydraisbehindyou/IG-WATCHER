@@ -17,6 +17,8 @@ from typing import Optional
 
 import aiohttp
 
+import proxies
+
 WEB_APP_ID = "936619743392459"
 
 USER_AGENTS = [
@@ -100,11 +102,12 @@ def _headers(username: str, *, api: bool = False) -> dict[str, str]:
     return h
 
 
-async def _get(
+async def _get_once(
     session: aiohttp.ClientSession,
     url: str,
     headers: dict[str, str],
-    timeout: float = 18.0,
+    timeout: float,
+    proxy: Optional[str],
 ) -> tuple[Optional[int], str, str]:
     try:
         async with session.get(
@@ -113,11 +116,58 @@ async def _get(
             timeout=aiohttp.ClientTimeout(total=timeout),
             allow_redirects=True,
             ssl=False,
+            proxy=proxy,
         ) as resp:
             text = await resp.text(errors="replace")
             return resp.status, text, str(resp.url)
-    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, UnicodeError):
         return None, "", ""
+
+
+def _proxy_rejected(status: Optional[int], body: str, final: str) -> bool:
+    """True when this proxy did not give a usable Instagram answer."""
+    if status is None or status in (401, 403, 407, 429) or status >= 500:
+        return True
+    if LOGIN_WALL.search(final) or LOGIN_WALL.search(body[:200000]):
+        return True
+    return False
+
+
+async def _get(
+    session: aiohttp.ClientSession,
+    url: str,
+    headers: dict[str, str],
+    timeout: float = 18.0,
+) -> tuple[Optional[int], str, str]:
+    if not proxies.ENABLED:
+        return await _get_once(session, url, headers, timeout, None)
+
+    await proxies.pool.refresh(session)
+    pool = proxies.pool
+    tried: set[str] = set()
+    last: tuple[Optional[int], str, str] = (None, "", "")
+    candidates: list[Optional[str]] = []
+    if proxies.OWN:
+        candidates.append(proxies.OWN)
+    for _ in range(proxies.TRIES):
+        p = pool.pick(tried)
+        if p is None:
+            break
+        tried.add(p)
+        candidates.append(p)
+
+    for p in candidates:
+        res = await _get_once(session, url, headers, min(timeout, proxies.TIMEOUT), p)
+        if not _proxy_rejected(*res):
+            if p != proxies.OWN:
+                pool.ok(p)
+            return res
+        if p != proxies.OWN:
+            pool.bad(p)
+        last = res
+    # nothing usable through proxies; one direct attempt as a last resort
+    direct = await _get_once(session, url, headers, timeout, None)
+    return direct if direct[0] is not None else last
 
 
 def _status_bucket(status: Optional[int]) -> Optional[str]:
