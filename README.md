@@ -57,3 +57,7 @@ CHECK_INTERVAL=180
 5. Message the bot `/id` if you do not know your id. Put that number in `OWNER_IDS` and redeploy if you guessed wrong. Then `/allow` other ids.
 
 SQLite file `igwatch.db` lives on the container disk. Attach a Railway volume mounted at the working directory if you want the list to survive rebuilds. Set `DB_PATH` to a path on that volume.
+
+## Proxies
+
+Instagram blocks datacenter IPs, so Instagram requests rotate through a pool of free public HTTP proxies (refreshed every 10 min, dead ones dropped, working ones preferred). Free proxies are slow and often dead, so expect retries. Env: `USE_PROXIES=0` to go direct, `PROXY_TRIES` (8), `PROXY_TIMEOUT` (8s), `PROXY_REFRESH` (600s), `PROXY_URL` for your own proxy, tried first.
