@@ -1,6 +1,11 @@
-# python3, db.py, CPython 3.10+, Railway
+# python3, db.py, CPython 3.11+, Railway
+"""SQLite persistence for ig-watcher."""
+
+from __future__ import annotations
+
 import os
 from datetime import datetime, timezone
+from typing import Any, Optional
 
 import aiosqlite
 
@@ -14,7 +19,7 @@ def utcnow() -> str:
 class DB:
     def __init__(self, path: str = DB_PATH):
         self.path = path
-        self.conn: aiosqlite.Connection | None = None
+        self.conn: Optional[aiosqlite.Connection] = None
 
     async def open(self) -> None:
         self.conn = await aiosqlite.connect(self.path)
@@ -59,6 +64,7 @@ class DB:
     async def close(self) -> None:
         if self.conn:
             await self.conn.close()
+            self.conn = None
 
     async def seed_owners(self, owner_ids: set[int]) -> None:
         assert self.conn
@@ -100,7 +106,9 @@ class DB:
         )
         return list(await cur.fetchall())
 
-    async def add_watch(self, owner_id: int, username: str, client_name: str | None) -> str:
+    async def add_watch(
+        self, owner_id: int, username: str, client_name: Optional[str]
+    ) -> str:
         assert self.conn
         username = username.lower()
         cur = await self.conn.execute(
@@ -134,7 +142,7 @@ class DB:
         await self.conn.commit()
         return "added"
 
-    async def get_watch(self, owner_id: int, username: str):
+    async def get_watch(self, owner_id: int, username: str) -> Optional[aiosqlite.Row]:
         assert self.conn
         cur = await self.conn.execute(
             "SELECT * FROM watches WHERE owner_id=? AND username=?",
@@ -142,7 +150,9 @@ class DB:
         )
         return await cur.fetchone()
 
-    async def mark_checked(self, watch_id: int, result: str, became_live: bool) -> None:
+    async def mark_checked(
+        self, watch_id: int, result: str, became_live: bool
+    ) -> None:
         assert self.conn
         if became_live:
             await self.conn.execute(
@@ -228,7 +238,7 @@ class DB:
         )
         await self.conn.commit()
 
-    async def get_stats(self, owner_id: int):
+    async def get_stats(self, owner_id: int) -> dict[str, Any]:
         assert self.conn
         cur = await self.conn.execute(
             "SELECT checks, blocked, errors FROM stats WHERE owner_id=?", (owner_id,)
@@ -238,10 +248,12 @@ class DB:
             return {"checks": 0, "blocked": 0, "errors": 0}
         return dict(row)
 
-    async def set_webhook(self, owner_id: int, url: str | None) -> None:
+    async def set_webhook(self, owner_id: int, url: Optional[str]) -> None:
         assert self.conn
         if url is None:
-            await self.conn.execute("DELETE FROM settings WHERE owner_id=?", (owner_id,))
+            await self.conn.execute(
+                "DELETE FROM settings WHERE owner_id=?", (owner_id,)
+            )
         else:
             await self.conn.execute(
                 """INSERT INTO settings(owner_id, discord_webhook) VALUES (?, ?)
@@ -250,7 +262,7 @@ class DB:
             )
         await self.conn.commit()
 
-    async def get_webhook(self, owner_id: int) -> str | None:
+    async def get_webhook(self, owner_id: int) -> Optional[str]:
         assert self.conn
         cur = await self.conn.execute(
             "SELECT discord_webhook FROM settings WHERE owner_id=?", (owner_id,)
